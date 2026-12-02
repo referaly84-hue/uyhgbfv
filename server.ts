@@ -10576,8 +10576,9 @@ function load() {
   if (Array.isArray(db.fixtures)) {
     db.fixtures = db.fixtures.filter((f) => !(f && f.comp === "cup" && !f.cupPath && !f.cupStage && f.round == null && /^\u0413\u0440\u0443\u043F\u043F\u0430\s+[A-D]$/i.test(String(f.stage || "")) && f.status !== "done"));
   }
-  const hasRplSchedule = db.fixtures.some((f) => f.comp === "rpl" && f.season === S());
-  if (!db.settings.scheduleCleared && (!hasRplSchedule || !db.cupState2026)) {
+  const hasAnySeasonFx = db.fixtures.some((f) => (f.season || S()) === S());
+  const hasRplSchedule = db.fixtures.some((f) => f.comp === "rpl" && (f.season || S()) === S());
+  if (!db.settings.scheduleCleared && !db.settings.manualDraw && !hasAnySeasonFx && !hasRplSchedule) {
     genSeason("2026-07-18", S());
   } else if (db.cupState2026 && db.fixtures.length) {
     recalculateCupGroups(db.cupState2026, seasonFx());
@@ -10586,7 +10587,13 @@ function load() {
   ensureTeamCodes();
   syncSecretsFromDisk(true);
   ensureInitialBudgets();
-  for (const s of getAvailableSeasons()) {
+  const seasonsWithFx = new Set<string>(
+    db.fixtures.map((f) => f?.season).filter(Boolean)
+  );
+  if (!db.settings.scheduleCleared && !db.settings.manualDraw) {
+    seasonsWithFx.add(S());
+  }
+  for (const s of seasonsWithFx) {
     ensureSuperCupFixture(s);
   }
   migrateDisciplineByComp();
@@ -11252,16 +11259,23 @@ function syncNationalTeamFixtures() {
         if (f.ntTeamType !== tt) { f.ntTeamType = tt; ch = true; }
         if (f.ntMatchId !== m.id) { f.ntMatchId = m.id; ch = true; }
         if (f.status === "scheduled") {
-          const nextDate = gDate || rDate;
-          if (f.home !== homeTid) { f.home = homeTid; ch = true; }
-          if (f.away !== awayTid) { f.away = awayTid; ch = true; }
-          if (nextDate && f.date !== nextDate) { f.date = nextDate; f.gameDate = nextDate; ch = true; }
-          if (f.time !== gTime) { f.time = gTime; f.gameTime = gTime; ch = true; }
-          if (rDate && f.realDate !== rDate) { f.realDate = rDate; ch = true; }
-          if (rTime && f.realTime !== rTime) { f.realTime = rTime; ch = true; }
-          if (stadium && f.stadium !== stadium) { f.stadium = stadium; ch = true; }
-          if (city && f.city !== city) { f.city = city; ch = true; }
-          if (f.label !== label) { f.label = label; ch = true; }
+          if (f.manualSchedule) {
+            if (f.date && m.date !== f.date) { m.date = f.date; m.gameDate = f.gameDate || f.date; ch = true; }
+            if (f.time && m.time !== f.time) { m.time = f.time; m.gameTime = f.gameTime || f.time; ch = true; }
+            if (f.realDate && m.realDate !== f.realDate) { m.realDate = f.realDate; ch = true; }
+            if (f.realTime && m.realTime !== f.realTime) { m.realTime = f.realTime; ch = true; }
+          } else {
+            const nextDate = gDate || rDate;
+            if (f.home !== homeTid) { f.home = homeTid; ch = true; }
+            if (f.away !== awayTid) { f.away = awayTid; ch = true; }
+            if (nextDate && f.date !== nextDate) { f.date = nextDate; f.gameDate = nextDate; ch = true; }
+            if (f.time !== gTime) { f.time = gTime; f.gameTime = gTime; ch = true; }
+            if (rDate && f.realDate !== rDate) { f.realDate = rDate; ch = true; }
+            if (rTime && f.realTime !== rTime) { f.realTime = rTime; ch = true; }
+            if (stadium && f.stadium !== stadium) { f.stadium = stadium; ch = true; }
+            if (city && f.city !== city) { f.city = city; ch = true; }
+            if (f.label !== label) { f.label = label; ch = true; }
+          }
         } else {
           if (m.status !== f.status) { m.status = f.status; ch = true; }
           if (m.hg !== f.hg) { m.hg = f.hg; ch = true; }
@@ -12470,26 +12484,43 @@ function ensureSuperCupFixture(sName, startDate) {
   const venue = getSuperCupVenue(season);
   const existing = db.fixtures.find((f) => f.comp === "supercup" && f.season === season);
   if (existing) {
-    existing.neutralField = true;
-    if (season === "2026/27" || startYear === 2026) {
-      existing.stadium = "\u0421\u0442\u0430\u0434\u0438\u043E\u043D \xAB\u041D\u0438\u0436\u043D\u0438\u0439 \u041D\u043E\u0432\u0433\u043E\u0440\u043E\u0434\xBB (\u043D\u0435\u0439\u0442\u0440\u0430\u043B\u044C\u043D\u043E\u0435 \u043F\u043E\u043B\u0435, \u0433. \u041D\u0438\u0436\u043D\u0438\u0439 \u041D\u043E\u0432\u0433\u043E\u0440\u043E\u0434)";
-      existing.city = "\u041D\u0438\u0436\u043D\u0438\u0439 \u041D\u043E\u0432\u0433\u043E\u0440\u043E\u0434";
-    } else if (!existing.stadium || !existing.stadium.includes("\u043D\u0435\u0439\u0442\u0440\u0430\u043B\u044C\u043D\u043E\u0435")) {
-      existing.stadium = venue.stadium;
-      existing.city = venue.city;
+    let changed = false;
+    if (!existing.neutralField) { existing.neutralField = true; changed = true; }
+    if (!existing.stadium) {
+      if (season === "2026/27" || startYear === 2026) {
+        existing.stadium = "\u0421\u0442\u0430\u0434\u0438\u043E\u043D \xAB\u041D\u0438\u0436\u043D\u0438\u0439 \u041D\u043E\u0432\u0433\u043E\u0440\u043E\u0434\xBB (\u043D\u0435\u0439\u0442\u0440\u0430\u043B\u044C\u043D\u043E\u0435 \u043F\u043E\u043B\u0435, \u0433. \u041D\u0438\u0436\u043D\u0438\u0439 \u041D\u043E\u0432\u0433\u043E\u0440\u043E\u0434)";
+        existing.city = existing.city || "\u041D\u0438\u0436\u043D\u0438\u0439 \u041D\u043E\u0432\u0433\u043E\u0440\u043E\u0434";
+      } else {
+        existing.stadium = venue.stadium;
+        existing.city = existing.city || venue.city;
+      }
+      changed = true;
     }
     if (existing.status === "scheduled") {
-      existing.home = teams.homeId;
-      existing.away = teams.awayId;
-      existing.label = "\u0421\u0443\u043F\u0435\u0440\u043A\u0443\u0431\u043E\u043A \u0420\u043E\u0441\u0441\u0438\u0438 \xB7 \u0424\u0438\u043D\u0430\u043B";
-      existing.note = teams.reason;
-      if (existing.date !== scDate) {
-        existing.date = scDate;
-        existing.gameDate = scDate;
+      if (startDate) {
+        existing.home = teams.homeId;
+        existing.away = teams.awayId;
+        existing.label = "\u0421\u0443\u043F\u0435\u0440\u043A\u0443\u0431\u043E\u043A \u0420\u043E\u0441\u0441\u0438\u0438 \xB7 \u0424\u0438\u043D\u0430\u043B";
+        existing.note = teams.reason;
+        if (existing.date !== scDate) {
+          existing.date = scDate;
+          existing.gameDate = scDate;
+        }
+        changed = true;
+      } else {
+        if (!existing.home) { existing.home = teams.homeId; changed = true; }
+        if (!existing.away) { existing.away = teams.awayId; changed = true; }
+        if (!existing.label) { existing.label = "\u0421\u0443\u043F\u0435\u0440\u043A\u0443\u0431\u043E\u043A \u0420\u043E\u0441\u0441\u0438\u0438 \xB7 \u0424\u0438\u043D\u0430\u043B"; changed = true; }
+        if (!existing.note && teams.reason) { existing.note = teams.reason; changed = true; }
+        if (!existing.date) { existing.date = scDate; changed = true; }
+        if (!existing.gameDate) { existing.gameDate = existing.date; changed = true; }
       }
     }
-    save();
+    if (changed) save();
     return existing;
+  }
+  if (!startDate && (db.settings.scheduleCleared || db.settings.manualDraw)) {
+    return null;
   }
   const newFx = {
     id: uid(),
@@ -23293,7 +23324,7 @@ function ensureDualTimes(targetSeason, force = false) {
       f.gameTime = f.time;
     }
   });
-  if (enforceRplCupGameDateSeparation(seasonFixtures)) changed = true;
+  if (force && enforceRplCupGameDateSeparation(seasonFixtures)) changed = true;
   const rplCupComps = /* @__PURE__ */ new Set(["rpl", "cup", "supercup"]);
   const hasSupercupInSeason = seasonFixtures.some((f) => f.comp === "supercup");
   const rplAndCupFx = seasonFixtures.filter((f) => rplCupComps.has(f.comp));
@@ -23368,22 +23399,6 @@ function ensureDualTimes(targetSeason, force = false) {
   const validDateRe = /^\d{4}-\d{2}-\d{2}$/;
   const validTimeRe = /^\d{1,2}:\d{2}/;
   const hasMissingReal = rplAndCupFx.some((f) => !validDateRe.test(String(f.realDate || "")) || !validTimeRe.test(String(f.realTime || "")));
-  const rplRealSet = new Set(seasonFixtures.filter((f) => f.comp === "rpl" && validDateRe.test(String(f.realDate || ""))).map((f) => f.realDate));
-  const cupAllRealSet = new Set(seasonFixtures.filter((f) => f.comp === "cup" && validDateRe.test(String(f.realDate || ""))).map((f) => f.realDate));
-  const hasRplCupRealConflict = Array.from(cupAllRealSet).some((d) => rplRealSet.has(d));
-  const realDateOwners = /* @__PURE__ */ new Map();
-  for (const b of sortedBlocks) {
-    for (const f of b.fixtures) {
-      if (validDateRe.test(String(f.realDate || ""))) {
-        if (!realDateOwners.has(f.realDate)) realDateOwners.set(f.realDate, /* @__PURE__ */ new Set());
-        realDateOwners.get(f.realDate).add(b.key);
-      }
-    }
-  }
-  const hasMainTourRealConflict = sortedBlocks.some(
-    (b) => !b.isLocked && b.fixtures.some((f) => validDateRe.test(String(f.realDate || "")) && (realDateOwners.get(f.realDate)?.size || 0) > 1)
-  );
-  const needsParallelFnlMigration = !force && season === S() && !db.settings.rplFnlParallelV1;
   if (force) {
     sortedBlocks.forEach((block, blockIndex) => {
       const realDayDate = addDays(baseRealStart, blockIndex);
@@ -23396,91 +23411,45 @@ function ensureDualTimes(targetSeason, force = false) {
         f.realTime = rt;
       });
     });
-  } else if (hasMissingReal || hasRplCupRealConflict || hasMainTourRealConflict || needsParallelFnlMigration) {
-    const lockedStatuses = /* @__PURE__ */ new Set(["done", "live", "generating", "queued"]);
-    let maxLockedDate = "";
+    if (enforceRplCupRealDateSeparation(seasonFixtures)) changed = true;
+  } else if (hasMissingReal) {
+    let maxExistingDate = "";
     const reservedDates = /* @__PURE__ */ new Set();
-    sortedBlocks.forEach((b) => {
-      if (!b.isLocked) return;
-      b.fixtures.forEach((f) => {
-        if (validDateRe.test(String(f.realDate || ""))) {
-          reservedDates.add(f.realDate);
-          if (f.realDate > maxLockedDate) {
-            maxLockedDate = f.realDate;
-          }
-        }
-      });
-    });
-    const toReschedule = [];
-    sortedBlocks.forEach((b, blockIndex) => {
-      const randomTimes = buildTimesForBlock(b, blockIndex);
-      if (b.isLocked) {
-        const blockReal = b.fixtures.find((f) => validDateRe.test(String(f.realDate || "")))?.realDate || addDays(baseRealStart, blockIndex);
-        b.fixtures.forEach((f, fi) => {
-          if (!validDateRe.test(String(f.realDate || ""))) {
-            f.realDate = blockReal;
-            changed = true;
-          }
-          if (!validTimeRe.test(String(f.realTime || ""))) {
-            f.realTime = randomTimes[fi] || "14:00";
-            changed = true;
-          }
-        });
-        return;
+    for (const f of rplAndCupFx) {
+      if (validDateRe.test(String(f.realDate || ""))) {
+        reservedDates.add(f.realDate);
+        if (f.realDate > maxExistingDate) maxExistingDate = f.realDate;
       }
-      const allValid = b.fixtures.every((f) => validDateRe.test(String(f.realDate || "")));
-      const existingMinDate = allValid ? b.fixtures.map((f) => f.realDate).sort()[0] : "";
-      if (b.comp === "supercup" && allValid && (!maxLockedDate || existingMinDate <= maxLockedDate)) {
-        reservedDates.add(existingMinDate);
-        b.fixtures.forEach((f, fi) => {
-          if (!validTimeRe.test(String(f.realTime || ""))) {
-            f.realTime = randomTimes[fi] || "19:00";
-            changed = true;
-          }
-        });
-        return;
-      }
-      if (!b.isRpl && !b.isCup && allValid && maxLockedDate && existingMinDate <= maxLockedDate) {
-        reservedDates.add(existingMinDate);
-        b.fixtures.forEach((f, fi) => {
-          if (!validTimeRe.test(String(f.realTime || ""))) {
-            f.realTime = randomTimes[fi] || "14:00";
-            changed = true;
-          }
-        });
-        return;
-      }
-      toReschedule.push({ block: b, blockIndex, randomTimes });
-    });
-    let cursor = baseRealStart;
-    if (maxLockedDate) {
-      const afterLocked = addDays(maxLockedDate, 1);
-      if (afterLocked > cursor) cursor = afterLocked;
     }
-    toReschedule.forEach(({ block, randomTimes }) => {
-      while (reservedDates.has(cursor)) {
+    let cursor = baseRealStart;
+    if (maxExistingDate) {
+      const afterExisting = addDays(maxExistingDate, 1);
+      if (afterExisting > cursor) cursor = afterExisting;
+    }
+    sortedBlocks.forEach((b, blockIndex) => {
+      const missingInBlock = b.fixtures.some((f) => !validDateRe.test(String(f.realDate || "")) || !validTimeRe.test(String(f.realTime || "")));
+      if (!missingInBlock) return;
+      const randomTimes = buildTimesForBlock(b, blockIndex);
+      const existingBlockDate = b.fixtures.find((f) => validDateRe.test(String(f.realDate || "")))?.realDate || "";
+      let fallbackDate = existingBlockDate;
+      if (!fallbackDate) {
+        while (reservedDates.has(cursor)) cursor = addDays(cursor, 1);
+        fallbackDate = cursor;
+        reservedDates.add(fallbackDate);
         cursor = addDays(cursor, 1);
       }
-      const assignedDate = cursor;
-      reservedDates.add(assignedDate);
-      cursor = addDays(cursor, 1);
-      block.fixtures.forEach((f, fi) => {
-        if (lockedStatuses.has(f.status)) return;
-        if (f.realDate !== assignedDate) {
-          f.realDate = assignedDate;
+      b.fixtures.forEach((f, fi) => {
+        if (!validDateRe.test(String(f.realDate || ""))) {
+          f.realDate = fallbackDate;
           changed = true;
         }
         if (!validTimeRe.test(String(f.realTime || ""))) {
-          const nextRt = randomTimes[fi] || "14:00";
-          if (f.realTime !== nextRt) {
-            f.realTime = nextRt;
-            changed = true;
-          }
+          f.realTime = randomTimes[fi] || (b.comp === "supercup" ? "19:00" : "14:00");
+          changed = true;
         }
       });
     });
   }
-  if (enforceRplCupRealDateSeparation(seasonFixtures)) changed = true;
 
   // FNL track: runs in parallel with RPL/Cup (1 FNL round per day), strictly AFTER Supercup
   const supercupDates = new Set(
@@ -23513,25 +23482,7 @@ function ensureDualTimes(targetSeason, force = false) {
     const sortedFnlBlocks = Array.from(fnlBlocksMap.values()).sort(
       (a, b) => a.minGameDate.localeCompare(b.minGameDate) || a.round - b.round || a.key.localeCompare(b.key)
     );
-    const fnlDateOwners = /* @__PURE__ */ new Map();
-    for (const b of sortedFnlBlocks) {
-      for (const f of b.fixtures) {
-        if (validDateRe.test(String(f.realDate || ""))) {
-          if (!fnlDateOwners.has(f.realDate)) fnlDateOwners.set(f.realDate, /* @__PURE__ */ new Set());
-          fnlDateOwners.get(f.realDate).add(b.key);
-        }
-      }
-    }
     const fnlHasMissing = fnlFx.some((f) => !validDateRe.test(String(f.realDate || "")) || !validTimeRe.test(String(f.realTime || "")));
-    const fnlHasConflict = sortedFnlBlocks.some(
-      (b) => !b.isLocked && b.fixtures.some((f) => {
-        const rd = String(f.realDate || "");
-        if (!validDateRe.test(rd)) return true;
-        if ((fnlDateOwners.get(rd)?.size || 0) > 1) return true;
-        if (maxSupercupDate && rd <= maxSupercupDate) return true;
-        return false;
-      })
-    );
     const fnlStartDay = hasSupercupInSeason
       ? (maxSupercupDate ? addDays(maxSupercupDate, 1) : addDays(baseRealStart, 1))
       : baseRealStart;
@@ -23545,54 +23496,35 @@ function ensureDualTimes(targetSeason, force = false) {
           if (f.realTime !== rt) { f.realTime = rt; changed = true; }
         });
       });
-    } else if (fnlHasMissing || fnlHasConflict || needsParallelFnlMigration) {
-      const lockedStatuses = /* @__PURE__ */ new Set(["done", "live", "generating", "queued"]);
+    } else if (fnlHasMissing) {
       const fnlReserved = new Set(supercupDates);
-      let maxFnlLocked = maxSupercupDate || "";
-      sortedFnlBlocks.forEach((b) => {
-        if (!b.isLocked) return;
-        b.fixtures.forEach((f) => {
-          if (validDateRe.test(String(f.realDate || ""))) {
-            fnlReserved.add(f.realDate);
-            if (f.realDate > maxFnlLocked) maxFnlLocked = f.realDate;
-          }
-        });
-      });
+      let maxFnlExisting = maxSupercupDate || "";
+      for (const f of fnlFx) {
+        if (validDateRe.test(String(f.realDate || ""))) {
+          fnlReserved.add(f.realDate);
+          if (f.realDate > maxFnlExisting) maxFnlExisting = f.realDate;
+        }
+      }
       let fnlCursor = fnlStartDay;
-      if (maxFnlLocked) {
-        const afterLocked = addDays(maxFnlLocked, 1);
-        if (afterLocked > fnlCursor) fnlCursor = afterLocked;
+      if (maxFnlExisting) {
+        const afterExisting = addDays(maxFnlExisting, 1);
+        if (afterExisting > fnlCursor) fnlCursor = afterExisting;
       }
       sortedFnlBlocks.forEach((block, bi) => {
+        const missingInBlock = block.fixtures.some((f) => !validDateRe.test(String(f.realDate || "")) || !validTimeRe.test(String(f.realTime || "")));
+        if (!missingInBlock) return;
         const randomTimes = buildTimesForBlock(block, bi);
-        if (block.isLocked) {
-          const fallbackRd = block.fixtures.find((f) => validDateRe.test(String(f.realDate || "")))?.realDate || fnlStartDay;
-          block.fixtures.forEach((f, fi) => {
-            if (!validDateRe.test(String(f.realDate || ""))) { f.realDate = fallbackRd; changed = true; }
-            if (!validTimeRe.test(String(f.realTime || ""))) { f.realTime = randomTimes[fi] || "14:00"; changed = true; }
-          });
-          return;
+        const existingRd = block.fixtures.find((f) => validDateRe.test(String(f.realDate || "")))?.realDate || "";
+        let fallbackRd = existingRd;
+        if (!fallbackRd) {
+          while (fnlReserved.has(fnlCursor)) fnlCursor = addDays(fnlCursor, 1);
+          fallbackRd = fnlCursor;
+          fnlReserved.add(fallbackRd);
+          fnlCursor = addDays(fnlCursor, 1);
         }
-        while (fnlReserved.has(fnlCursor)) fnlCursor = addDays(fnlCursor, 1);
-        const assignedDate = fnlCursor;
-        fnlReserved.add(assignedDate);
-        fnlCursor = addDays(fnlCursor, 1);
-        const uniqueTimes = new Set(block.fixtures.map((x) => x.realTime).filter(Boolean));
-        const hasDupTimes = block.fixtures.length >= 3 && uniqueTimes.size < block.fixtures.length;
         block.fixtures.forEach((f, fi) => {
-          if (lockedStatuses.has(f.status)) return;
-          const dateChanged = f.realDate !== assignedDate;
-          if (dateChanged) {
-            f.realDate = assignedDate;
-            changed = true;
-          }
-          if (!validTimeRe.test(String(f.realTime || "")) || (dateChanged && hasDupTimes)) {
-            const nextRt = randomTimes[fi] || "14:00";
-            if (f.realTime !== nextRt) {
-              f.realTime = nextRt;
-              changed = true;
-            }
-          }
+          if (!validDateRe.test(String(f.realDate || ""))) { f.realDate = fallbackRd; changed = true; }
+          if (!validTimeRe.test(String(f.realTime || ""))) { f.realTime = randomTimes[fi] || "14:00"; changed = true; }
         });
       });
     }
@@ -23603,17 +23535,14 @@ function ensureDualTimes(targetSeason, force = false) {
     ? (maxSupercupDate ? addDays(maxSupercupDate, 1) : addDays(baseRealStart, 1))
     : baseRealStart;
   const lowerFx = seasonFixtures.filter((f) => !rplCupComps.has(f.comp) && f.comp !== "fnl" && f.comp !== "national" && f.comp !== "national_u21");
-  const lowerNeedsShiftAfterSupercup = needsParallelFnlMigration && maxSupercupDate && lowerFx.some(
-    (f) => f.comp !== FRIENDLY_COMP && f.status === "scheduled" && validDateRe.test(String(f.realDate || "")) && f.realDate <= maxSupercupDate
-  );
   lowerFx.forEach((f) => {
     const rnd = Number(f.round) || 1;
-    if (!f.realDate || (force && f.comp !== FRIENDLY_COMP) || (lowerNeedsShiftAfterSupercup && f.comp !== FRIENDLY_COMP && f.status === "scheduled")) {
+    if (!validDateRe.test(String(f.realDate || "")) || (force && f.comp !== FRIENDLY_COMP)) {
       const rd = addDays(lowerStartBase, rnd - 1);
       if (f.realDate !== rd) changed = true;
       f.realDate = rd;
     }
-    if (!f.realTime || (force && f.comp !== FRIENDLY_COMP)) {
+    if (!validTimeRe.test(String(f.realTime || "")) || (force && f.comp !== FRIENDLY_COMP)) {
       const rt = f.time || "14:00";
       if (f.realTime !== rt) changed = true;
       f.realTime = rt;
@@ -31375,6 +31304,7 @@ app.post("/api/admin/clear-fixtures", admin, (req, res) => {
   db.fixtures = [];
   db.cupState2026 = null;
   db.settings.manualDraw = true;
+  db.settings.scheduleCleared = true;
   invalidateAgg();
   save();
   res.json({ ok: 1, message: "\u0412\u0441\u0435 \u0442\u0443\u0440\u043D\u0438\u0440\u043D\u044B\u0435 \u043C\u0430\u0442\u0447\u0438 \u043E\u0447\u0438\u0449\u0435\u043D\u044B. \u0411\u0430\u0437\u0430 \u0433\u043E\u0442\u043E\u0432\u0430 \u043A \u043D\u043E\u0432\u043E\u0439 \u0436\u0435\u0440\u0435\u0431\u044C\u0451\u0432\u043A\u0435." });
@@ -32281,12 +32211,14 @@ app.post("/api/admin/fixture", admin, (req, res) => {
     if (prevGameDate && prevGameDate !== gDate) gameDateChanged = true;
     f.gameDate = gDate;
     f.date = gDate;
+    f.manualSchedule = true;
   }
   let gTime = String(req.body.gameTime || req.body.time || "").trim();
   if (/^\d{1,2}:\d{2}$/.test(gTime)) {
     if (gTime.length === 4) gTime = "0" + gTime;
     f.gameTime = gTime;
     f.time = gTime;
+    f.manualSchedule = true;
   }
   let realSchedChanged = false;
   let realScheduleMoved = false;
@@ -32294,6 +32226,7 @@ app.post("/api/admin/fixture", admin, (req, res) => {
     if (f.realDate !== rDate) realSchedChanged = true;
     if (prevEffectiveRealDate && prevEffectiveRealDate !== rDate) realScheduleMoved = true;
     f.realDate = rDate;
+    f.manualSchedule = true;
   }
   let rTime = String(req.body.realTime || "").trim();
   if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(rTime)) {
@@ -32301,9 +32234,11 @@ app.post("/api/admin/fixture", admin, (req, res) => {
     if (f.realTime !== rTime) realSchedChanged = true;
     if (prevEffectiveRealTime && prevEffectiveRealTime.slice(0, 5) !== rTime.slice(0, 5)) realScheduleMoved = true;
     f.realTime = rTime;
+    f.manualSchedule = true;
   }
   if (req.body.postponed !== void 0) {
     f.postponed = !!req.body.postponed;
+    f.manualSchedule = true;
     if (f.postponed && f.status !== "done") {
       f.postponedAt = Date.now();
       if (!f.origRealDate) f.origRealDate = prevEffectiveRealDate;
@@ -32525,8 +32460,13 @@ app.post("/api/admin/round/real-date", admin, (req, res) => {
     const prevDate = f.realDate || f.date;
     if (!f.realTime && f.time) f.realTime = f.time;
     f.realDate = rDate;
+    f.manualSchedule = true;
     if (prevDate !== rDate) {
       changed++;
+    }
+    const linkedNtRd = findLinkedNationalMatchByFixture(f);
+    if (linkedNtRd) {
+      linkedNtRd.m.realDate = f.realDate;
     }
     if (hasExplicitPostponed && f.status !== "done") {
       f.postponed = explicitPostponed;
@@ -32630,6 +32570,11 @@ app.post("/api/admin/round/real-time", admin, (req, res) => {
     if (f.realTime !== nextRt) {
       f.realTime = nextRt;
       changed++;
+    }
+    f.manualSchedule = true;
+    const linkedNtRt = findLinkedNationalMatchByFixture(f);
+    if (linkedNtRt) {
+      linkedNtRt.m.realTime = f.realTime;
     }
     f.noAuto = false;
     f.err = "";
@@ -37300,8 +37245,8 @@ function syncRplFridaySchedules() {
   const rplCupDates = new Set(
     (db.fixtures || []).filter((f) => isCupRplPath(f)).map((f) => f.gameDate || f.date).filter(Boolean)
   );
-  const rplFx = (db.fixtures || []).filter((f) => f.comp === "rpl" && f.status !== "done");
-  const byRound = {};
+  const rplFx = (db.fixtures || []).filter((f) => f.comp === "rpl");
+  const byRound: Record<string, any[]> = {};
   rplFx.forEach((f) => {
     byRound[f.round] = byRound[f.round] || [];
     byRound[f.round].push(f);
@@ -37320,6 +37265,9 @@ function syncRplFridaySchedules() {
   for (const [rStr, list] of Object.entries(byRound)) {
     const ri = Number(rStr) - 1;
     if (!list || list.length < 8) continue;
+    if (list.some((f) => f.status !== "scheduled" || f.manualSchedule || f.postponed || f.origGameDate)) {
+      continue;
+    }
     let sat = list.map((f) => f.date).find((d) => (/* @__PURE__ */ new Date(d + "T12:00:00Z")).getUTCDay() === 6);
     if (!sat) {
       const d0 = list[0].date;
@@ -37379,7 +37327,6 @@ function syncRplFridaySchedules() {
   }
   if (changed) save();
 }
-syncRplFridaySchedules();
 if (ensureAdsgramBlocksSyncedToCode(db)) saveNow();
 if (ensureDualTimes()) save();
 if (!db.settings.clubFriendliesPurgedV1) {
