@@ -14,6 +14,8 @@ import {
   pickCommentatorPassLine,
   pickRealisticFoulLine,
   pickFallbackAttackEventText,
+  auditAiMatchRepetition,
+  diversifyMatchEvents,
   inflectRuPerson,
   inflectRuClub
 } from "./src/broadcast_engine.ts";
@@ -8266,7 +8268,7 @@ try {
 ═══ РАЗДЕЛ 1: ГОЛЫ, ОПАСНЫЕ МОМЕНТЫ, ОТМЕНА ГОЛА И СЧЁТ (СТРОГО!) ═══
 • Движок подсчитывает счёт, бомбардиров и статистику ИСКЛЮЧИТЕЛЬНО по событиям с "type": "goal" или "type": "own_goal".
 • Гол засчитан = ОБЯЗАТЕЛЬНО отдельное событие "type": "goal" (или "own_goal" при автоголе), после чего счёт на табло меняется (+1). В событии "goal" в "team" указывай забившую команду, в "players" — [автор гола] или [автор гола, ассистент]. В "own_goal" в "team" указывай команду, В ПОЛЬЗУ КОТОРОЙ засчитан гол (кому прибавляется +1 на табло), а в "players" — [игрок, срезавший мяч в свои ворота].
-• Если гола НЕТ (удар отбит вратарём, заблокирован, прошёл мимо, попал в штангу/перекладину) — ЗАПРЕЩЕНО писать в тексте «ГОЛ!», «мяч в сетке!», «счёт открыт», «1:0» и т.п. В самом событии "shot", "freekick", "penalty" или промежуточном "highlight" строго ЗАПРЕЩЕНО спойлерить исход («во вратаря», «по центру», «выше створа», «мимо», «ГОЛ!», счёт). Разделяй острый эпизод ПОШАГОВО (шаг 1–3 сек): 1) "shot" — ТОЛЬКО сам приём и удар («Оффор получает мяч и сразу же бьёт!»); 2) "highlight" — куда летит мяч («Мяч летит в верхний угол!»); 3) при острой развязке ещё "highlight" — бросок/реакция вратаря («Волков в броске, но не достаёт!» — без слова «ГОЛ!» и без счёта); 4) "goal" / "own_goal" / "save" / "miss" / "post" / "tackle" — чистый итог («ГОЛ! 4:0 «Рубин»!»). НИКОГДА не склеивай удар, полёт, бросок вратаря и «ГОЛ!» в одно сообщение!
+• Если гола НЕТ (удар отбит вратарём, заблокирован, прошёл мимо, попал в штангу/перекладину) — ЗАПРЕЩЕНО писать в тексте «ГОЛ!», «мяч в сетке!», «счёт открыт», «1:0» и т.п. В самом событии "shot", "freekick", "penalty" или промежуточном "highlight" строго ЗАПРЕЩЕНО спойлерить исход («во вратаря», «по центру», «выше створа», «мимо», «ГОЛ!», счёт, «...на линии...»). Разделяй острый эпизод ПОШАГОВО (шаг 1–3 сек): 1) "shot" — ТОЛЬКО приём и удар с конкретной деталью (с лёта, головой с фланга, из-за дуги, с острого угла — без «...получает мяч и бьёт!» и без вратаря); 2) опционально "highlight" — траектория мяча или реакция кипера (БЕЗ спойлера исхода); 3) "goal" / "own_goal" / "save" / "miss" / "post" / "tackle" — ПОЛНАЯ развязка (1–2 живых предложения). КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО писать сухие однословные заглушки («Сейв!», «Спасение!», «Мимо!», «Штанга!») или гонять подряд одинаковую связку «pass -> shot -> save» с одними и теми же фамилиями и штампами («...отдаёт мяч ..., который снова (появляется/оказывается) в штрафной», «...получает мяч и бьёт!», «...на линии...»): чередуй дриблинг ("dribble"), сольные прорывы, стандарты, блоки защитников ("tackle"), промахи, каркас и разных игроков. НИКОГДА не склеивай удар, полёт, бросок вратаря и «ГОЛ!» в одно сообщение!
 • Если мяч попал в ворота, но гол ОТМЕНЁН / НЕ ЗАСЧИТАН (офсайд, фол, игра рукой, отмена после VAR) — НИ В КОЕМ СЛУЧАЕ не ставь этому эпизоду "type": "goal" или "own_goal"! Оформляй такой эпизод через "shot" / "highlight" -> "var" / "offside" / "foul" и ПРЯМО и ОДНОЗНАЧНО пиши в тексте: «ГОЛ ОТМЕНЁН!» или «ГОЛ НЕ ЗАСЧИТАН!» с указанием причины и того, что счёт остался прежним (например: «Счёт остаётся 0:0!»).
 • Строгое соответствие счёта: во всех репликах ("goal", "halftime", "fulltime", "crowd", "tactical_note") называй ТОЛЬКО реальный счёт по уже случившимся событиям "goal"/"own_goal" и ТОЛЬКО их реальных авторов. Если голов не было — счёт 0:0, не выдумывай голы задним числом!
 
@@ -16255,6 +16257,8 @@ ${ctx.halftimeDigest.map((line: string, idx: number) => `  ${idx + 1}) ${line}`)
 `;
     if (st.note) u += `- Ход игры и моментум: ${st.note}
 `;
+    if (st.aiVarietyHint) u += `- Анти-повтор с 1-го отрезка (ОБЯЗАТЕЛЬНО!): ${st.aiVarietyHint}
+`;
     u += `- Хроника последних минут: ${st.last.join(" | ") || "начало встречи"}
 
 `;
@@ -16866,6 +16870,16 @@ function deriveState(events, ctx, note?: any) {
   if (shH || shA || svH || svA || corH || corA || flH || flA) {
     st.fhStats = `удары ${shH}:${shA}, сейвы вратарей ${svH}:${svA}, угловые ${corH}:${corA}, фолы ${flH}:${flA}${postH || postA ? `, каркас ворот ${postH}:${postA}` : ""}`;
   }
+  const actorFreq = new Map<string, number>();
+  for (const e of events) {
+    if (!e || e.min < 0 || !["shot", "pass", "dribble"].includes(e.type)) continue;
+    const nm0 = (e.pids?.[0] && ctx?.names?.[e.pids[0]]) || e.players?.[0] || "";
+    if (nm0) actorFreq.set(nm0, (actorFreq.get(nm0) || 0) + 1);
+  }
+  const topActors = [...actorFreq.entries()].filter(([, c]) => c >= 2).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([n, c]) => `${n} (${c})`);
+  if (topActors.length > 0) {
+    (st as any).aiVarietyHint = `уже часто задействовались: ${topActors.join(", ")} — во 2-й части переключи акценты на других игроков, фланги, свежие замены и новые способы атак без повторения одних и тех же связок`;
+  }
   return st;
 }
 function isDisallowedGoalText(txt: string) {
@@ -17007,8 +17021,8 @@ function splitAttackTextIntoPhases(rawText: string, gkNamesLower: string[]) {
   const isKeeperReact = (s: string) =>
     !isGoalOut(s) &&
     !isSaveMissPostOut(s) &&
-    (/(?:вратар|голкипер|кипер|в\s+броске|в\s+прыжке|в\s+шпагате|бросается|тянется|не\s+доста[её]т|не\s+дотягива|не\s+успева[ею]т|складывается|взглядом\s+провож|замер\s+на\s+ленточк|выбрасывает\s+рук|бессилен|отыгран)/i.test(s) ||
-      (hasGkName(s) && /(?:брос|прыж|тян|доста|успе|замер|провож|стоит|летит|вытян)/i.test(s)));
+    (/(?:вратар|голкипер|кипер|в\s+броске|в\s+прыжке|в\s+шпагате|бросается|тянется|не\s+доста[её]т|не\s+дотягива|не\s+успева[ею]т|складывается|взглядом\s+провож|замер\s+на\s+ленточк|на\s+линии\s+ворот|замер\s+на\s+линии|выбрасывает\s+рук|бессилен|отыгран)/i.test(s) ||
+      (hasGkName(s) && /(?:брос|прыж|тян|доста|успе|замер|провож|стоит|летит|вытян|на\s+линии|на\s+ленточк|сокращ|выходит\s+из\s+ворот|готовится)/i.test(s)));
   const isFlight = (s: string) =>
     !isGoalOut(s) &&
     !isSaveMissPostOut(s) &&
@@ -17884,6 +17898,10 @@ function normalizeEvents(raw, a, b, ctx, prev, minEv = 3, opts?: { strictLegionS
       }
     }
   }
+  if (minEv > 0 && !opts?.lenient && out.length > 0) {
+    const aiRepProbs = auditAiMatchRepetition(out, prev, ctx);
+    for (const rp of aiRepProbs) fatalProbs.push(rp);
+  }
   {
     const g = out.filter((x) => x.type === "goal" || x.type === "own_goal");
     const tot = st.score[0] + st.score[1] + g.length;
@@ -17895,6 +17913,9 @@ function normalizeEvents(raw, a, b, ctx, prev, minEv = 3, opts?: { strictLegionS
   const maxMinorProbs = out.length >= 15 ? 8 : 4;
   if (probs.length > maxMinorProbs) throw new Error([...new Set(probs)].slice(0, 6).join("; "));
   if (!out.length && minEv > 0) throw new Error("\u043D\u0435\u0442 \u0432\u0430\u043B\u0438\u0434\u043D\u044B\u0445 \u0441\u043E\u0431\u044B\u0442\u0438\u0439");
+  if (minEv > 0 && out.length > 0) {
+    out = diversifyMatchEvents(out, prev, ctx);
+  }
   // Enforce realistic match-clock waiting time for ongoing VAR checks (slow & tense, especially complex checks)
   if (ctx?.supportsVar !== false && minEv > 0 && out.length > 1) {
     const maxAllowedMin = (breakMins.includes(b) || b >= totalMin) ? b + 9 : b + 2;
@@ -18037,6 +18058,79 @@ function fakePeriod(a, b, ctx, prev) {
   const maxHalfVarScenes = controversyPlan?.controversialAppeals ? 2 : 1;
   const varChanceThreshold = controversyPlan?.controversialAppeals ? 0.511 : 0.504;
   const recentPassIdxRef: { last?: number } = {};
+  const usedTemplates = new Map<string, Set<number>>();
+  const getUsed = (key: string) => {
+    let s = usedTemplates.get(key);
+    if (!s) {
+      s = new Set<number>();
+      usedTemplates.set(key, s);
+    }
+    return s;
+  };
+  const recentActors: string[] = [];
+  for (const pe of (prev || []).slice(-6)) {
+    for (const pid of (pe?.pids || [])) {
+      if (pid) recentActors.push(pid);
+    }
+  }
+  while (recentActors.length > 8) recentActors.shift();
+  const markActor = (pid: string | null | undefined) => {
+    if (!pid) return;
+    recentActors.push(pid);
+    if (recentActors.length > 10) recentActors.shift();
+  };
+  const pickWeightedField = (
+    pool: string[],
+    role: "shot" | "dribble" | "pass" | "tackle" | "foul" | "generic",
+    avoidPids: string[] = []
+  ): string => {
+    if (!pool.length) return "";
+    if (pool.length === 1) return pool[0];
+    const filtered = pool.filter((pid) => !avoidPids.includes(pid));
+    const cands = filtered.length ? filtered : pool;
+    const weights = cands.map((pid) => {
+      const posCode = ctx.pos?.[pid] || "";
+      const grp = GROUP[posCode] || "mid";
+      let w = 1.0;
+      if (role === "shot") {
+        if (posCode === "ЦФ" || posCode === "НАП") w = 3.5;
+        else if (grp === "fwd") w = 3.0;
+        else if (posCode === "АП" || posCode === "ЛП" || posCode === "ПП") w = 2.1;
+        else if (grp === "mid") w = 1.3;
+        else w = 0.35;
+      } else if (role === "dribble") {
+        if (posCode === "ЛВ" || posCode === "ПВ" || posCode === "ЛП" || posCode === "ПП" || posCode === "АП") w = 2.9;
+        else if (grp === "fwd") w = 2.3;
+        else if (posCode === "ЛЗ" || posCode === "ПЗ" || posCode === "ЦП") w = 1.25;
+        else if (grp === "def") w = 0.28;
+      } else if (role === "pass") {
+        if (posCode === "ЦП" || posCode === "АП" || posCode === "ОП") w = 2.4;
+        else if (grp === "mid") w = 1.9;
+        else if (posCode === "ЛЗ" || posCode === "ПЗ" || posCode === "ЛВ" || posCode === "ПВ") w = 1.4;
+        else w = 0.9;
+      } else if (role === "tackle" || role === "foul") {
+        if (grp === "def" || posCode === "ОП") w = 2.6;
+        else if (grp === "mid") w = 1.4;
+        else w = 0.5;
+      }
+      const recentHits = recentActors.filter((rp) => rp === pid).length;
+      if (recentHits >= 2) w *= 0.14;
+      else if (recentHits === 1) w *= 0.35;
+      return Math.max(0.05, w);
+    });
+    const totW = weights.reduce((acc, v) => acc + v, 0);
+    let cursor = R() * totW;
+    for (let i = 0; i < cands.length; i++) {
+      cursor -= weights[i];
+      if (cursor <= 0) {
+        markActor(cands[i]);
+        return cands[i];
+      }
+    }
+    const chosen = cands[cands.length - 1];
+    markActor(chosen);
+    return chosen;
+  };
   const spanFrac = clamp((b - a + 1) / 45, 0.2, 1.6);
   const touchlineCardRoll = R();
   const touchlineWarnRoll = R();
@@ -18183,12 +18277,7 @@ function fakePeriod(a, b, ctx, prev) {
     const baseSwitchProb = 0.28 * Math.min(1.65, Math.max(0.6, errFactor)) * classPossFactor;
     if (R() < baseSwitchProb) hold = hold === "home" ? "away" : "home";
 
-    const p1 = pick(fieldP);
-    const p2Pool = fieldP.filter((p) => p !== p1);
-    const p2 = p2Pool.length ? pick(p2Pool) : p1;
-    if (p2 !== p1 && (m % 2 === 1 || R() < 0.65)) {
-      push(m, 5, s, "pass", [p1, p2], pickCommentatorPassLine(leadId, ctx.names[p1], ctx.names[p2], ctx.sides[s].name, ctx.sides[o].name, R(), recentPassIdxRef));
-    }
+    const baseSec = 2 + Math.floor(R() * 9);
     const r = R();
 
     const rolesS = ctx.roles?.[s] || ctx.lineup?.[s]?.roles || {};
@@ -18199,82 +18288,107 @@ function fakePeriod(a, b, ctx, prev) {
     const shotThreshold = 0.13 * classAttackFactor;
     if (r < shotThreshold) {
       const bonusShooters = fieldP.filter((p) => (bonusS?.playerBonusesByPid?.[p] || []).some((pb) => ["goal", "brace", "goal_or_assist"].includes(pb.condition)));
-      const sh = (bonusShooters.length && R() < 0.38) ? pick(bonusShooters) : pick(fieldP);
+      const sh = (bonusShooters.length && R() < 0.38) ? pick(bonusShooters) : pickWeightedField(fieldP, "shot");
+      const assister = fieldP.length > 1 ? pickWeightedField(fieldP, "pass", [sh]) : sh;
       const gk = Q.find((p) => ctx.pos[p] === "ВР") || null;
+      const originRoll = R();
+      let shotSec = baseSec + 7 + Math.floor(R() * 8);
+      if (originRoll < 0.32 && assister && assister !== sh) {
+        push(m, baseSec, s, "pass", [assister, sh], pickCommentatorPassLine(leadId, ctx.names[assister], ctx.names[sh], ctx.sides[s].name, ctx.sides[o].name, R(), recentPassIdxRef, getUsed("pass_2")));
+      } else if (originRoll < 0.54) {
+        const defClose = pickWeightedField(fieldQ, "tackle");
+        push(m, baseSec, s, "dribble", defClose ? [sh, defClose] : [sh], pickFallbackAttackEventText("dribble", { p1: ctx.names[sh], p2: defClose ? ctx.names[defClose] : null, tName: ctx.sides[s].name, oppName: ctx.sides[o].name, rVal: R(), usedSet: getUsed("dribble") }));
+      } else if (originRoll < 0.68) {
+        const isRight = R() < 0.5;
+        const cTaker = onPitchTaker(isRight ? "cornerRight" : "cornerLeft") || onPitchTaker(isRight ? "cornerLeft" : "cornerRight");
+        push(m, baseSec, s, "corner", cTaker ? [cTaker] : [], pickFallbackAttackEventText("corner", { p1: cTaker ? ctx.names[cTaker] : null, tName: ctx.sides[s].name, oppName: ctx.sides[o].name, isRight, rVal: R(), usedSet: getUsed("corner") }));
+      } else {
+        shotSec = baseSec + 4 + Math.floor(R() * 6);
+      }
+      const flightSec = shotSec + 2 + Math.floor(R() * 3);
+      const reactSec = flightSec + 2 + Math.floor(R() * 3);
+      const outcomeSec = Math.min(54, reactSec + 2 + Math.floor(R() * 3));
       const x = +(0.04 + R() * 0.25 * Math.max(0.75, Math.min(1.3, 1 + tierGap * 0.07))).toFixed(2);
-      push(m, 16, s, "shot", [sh], pickFallbackAttackEventText("shot", { p1: ctx.names[sh], tName: ctx.sides[s].name, oppName: ctx.sides[o].name, rVal: R() }), { xg: x });
-      push(m, 19, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R() }));
+      push(m, shotSec, s, "shot", [sh], pickFallbackAttackEventText("shot", { p1: ctx.names[sh], tName: ctx.sides[s].name, oppName: ctx.sides[o].name, rVal: R(), usedSet: getUsed("shot") }), { xg: x });
       const q2 = R();
       const leadMarginS = (s === "home" ? score[0] - score[1] : score[1] - score[0]);
       const blowoutDamp = leadMarginS >= 7 ? 0.14 : leadMarginS >= 5 ? 0.35 : 1;
       const goalThreshold = 0.22 * classGoalFactor * blowoutDamp;
       if (q2 < goalThreshold && score[0] + score[1] < 15) {
         const nextSc = `${score[0] + (s === "home" ? 1 : 0)}:${score[1] + (s === "away" ? 1 : 0)}`;
-        const assistPid = p2 !== sh ? p2 : (p1 !== sh ? p1 : null);
+        const assistPid = (assister && assister !== sh) ? assister : null;
         const gPlayers = assistPid ? [sh, assistPid] : [sh];
-        push(m, 22, s, "highlight", [], pickFallbackAttackEventText("keeper_goal_react", { p1: gk ? ctx.names[gk] : "", rVal: R() }));
-        push(m, 25, s, "goal", gPlayers, pickFallbackAttackEventText("goal", { p1: ctx.names[sh], p2: gk ? ctx.names[gk] : null, tName: ctx.sides[s].name, scoreText: nextSc, rVal: R() }));
-        if (isGoldenGoalMode) { goldenGoalScored = true; goldenGoalMin = m; goldenGoalSec = 25; break; }
-      } else if (q2 < 0.58 && gk) {
-        push(m, 22, s, "highlight", [], pickFallbackAttackEventText("keeper_save_react", { p1: ctx.names[gk], rVal: R() }));
-        push(m, 25, o, "save", [gk, sh], pickFallbackAttackEventText("save", { p1: ctx.names[gk], p2: ctx.names[sh], rVal: R() }));
-      } else if (q2 < 0.67) {
-        push(m, 22, s, "highlight", [], pickFallbackAttackEventText("keeper_watch_react", { p1: gk ? ctx.names[gk] : "", rVal: R() }));
-        push(m, 25, s, "post", [sh], pickFallbackAttackEventText("post", { p1: ctx.names[sh], p2: gk ? ctx.names[gk] : null, rVal: R() }));
+        if (R() < 0.72) push(m, flightSec, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R(), usedSet: getUsed("flight") }));
+        push(m, reactSec, s, "highlight", [], pickFallbackAttackEventText("keeper_goal_react", { p1: gk ? ctx.names[gk] : "", rVal: R(), usedSet: getUsed("keeper_goal_react") }));
+        push(m, outcomeSec, s, "goal", gPlayers, pickFallbackAttackEventText("goal", { p1: ctx.names[sh], p2: gk ? ctx.names[gk] : null, tName: ctx.sides[s].name, scoreText: nextSc, rVal: R(), usedSet: getUsed("goal") }));
+        if (isGoldenGoalMode) { goldenGoalScored = true; goldenGoalMin = m; goldenGoalSec = outcomeSec; break; }
+      } else if (q2 < 0.50 && gk) {
+        if (R() < 0.65) push(m, flightSec, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R(), usedSet: getUsed("flight") }));
+        if (R() < 0.65) push(m, reactSec, s, "highlight", [], pickFallbackAttackEventText("keeper_save_react", { p1: ctx.names[gk], rVal: R(), usedSet: getUsed("keeper_save_react") }));
+        push(m, outcomeSec, o, "save", [gk, sh], pickFallbackAttackEventText("save", { p1: ctx.names[gk], p2: ctx.names[sh], rVal: R(), usedSet: getUsed("save") }));
+      } else if (q2 < 0.60) {
+        const blocker = pickWeightedField(fieldQ, "tackle");
+        push(m, reactSec, o, "tackle", blocker ? [blocker, sh] : [sh], pickFallbackAttackEventText("shot_block", { p1: blocker ? ctx.names[blocker] : null, p2: ctx.names[sh], tName: ctx.sides[o].name, oppName: ctx.sides[s].name, rVal: R(), usedSet: getUsed("shot_block") }));
+        if (R() < 0.45) hold = o;
+      } else if (q2 < 0.68) {
+        push(m, flightSec, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R(), usedSet: getUsed("flight") }));
+        push(m, reactSec, s, "highlight", [], pickFallbackAttackEventText("keeper_watch_react", { p1: gk ? ctx.names[gk] : "", rVal: R(), usedSet: getUsed("keeper_watch_react") }));
+        push(m, outcomeSec, s, "post", [sh], pickFallbackAttackEventText("post", { p1: ctx.names[sh], p2: gk ? ctx.names[gk] : null, rVal: R(), usedSet: getUsed("post") }));
       } else {
-        if (R() < 0.45) {
-          push(m, 22, s, "highlight", [], pickFallbackAttackEventText("keeper_watch_react", { p1: gk ? ctx.names[gk] : "", rVal: R() }));
-        }
-        push(m, 25, s, "miss", [sh], pickFallbackAttackEventText("miss", { p1: ctx.names[sh], p2: gk ? ctx.names[gk] : null, rVal: R() }));
+        if (R() < 0.55) push(m, flightSec, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R(), usedSet: getUsed("flight") }));
+        if (R() < 0.40) push(m, reactSec, s, "highlight", [], pickFallbackAttackEventText("keeper_watch_react", { p1: gk ? ctx.names[gk] : "", rVal: R(), usedSet: getUsed("keeper_watch_react") }));
+        push(m, outcomeSec, s, "miss", [sh], pickFallbackAttackEventText("miss", { p1: ctx.names[sh], p2: gk ? ctx.names[gk] : null, rVal: R(), usedSet: getUsed("miss") }));
       }
     } else if (r < 0.31) {
       // Realistic fouls: mostly light routine fouls with NO card (~82-85%), occasional verbal warning, ~14-18% yellow, genuinely rare red
-      const f = pick(fieldQ), v = pick(fieldP);
+      const f = pickWeightedField(fieldQ, "foul"), v = pickWeightedField(fieldP, "dribble");
       const fName = ctx.names[f], vName = ctx.names[v];
       const fAcc = inflectRuPerson(fName, "acc");
       const fDat = inflectRuPerson(fName, "dat");
       const fRolled = R();
       const isYellow = !noCardsCond && fRolled < discProf.yellowOnFoulProb && !rcSet.has(fName);
       const isDirectRed = !noCardsCond && !isYellow && rcSet.size === 0 && fRolled > 1 - discProf.allowStraightRedRate && m > 25;
-      push(m, 40, o, "foul", [f, v], pickRealisticFoulLine(isYellow || isDirectRed, fName, vName, R()));
+      const fSec = 28 + Math.floor(R() * 16);
+      push(m, fSec, o, "foul", [f, v], pickRealisticFoulLine(isYellow || isDirectRed, fName, vName, R(), getUsed(isYellow || isDirectRed ? "foul_yellow" : "foul_light")));
       if (isDirectRed && GROUP[ctx.pos[f]] !== "gk") {
         rcSet.add(fName);
         off.add(fName);
         onPitch[o].delete(f);
-        push(m, 45, o, "red", [f], `Удаление! ${fName} пошёл в слишком опасный стык прямой ногой — красная карточка!`);
+        push(m, Math.min(55, fSec + 5), o, "red", [f], `Удаление! ${fName} пошёл в слишком опасный стык прямой ногой — красная карточка!`);
       } else if (isYellow) {
         if (ycSet.has(fName)) {
           rcSet.add(fName);
           off.add(fName);
           onPitch[o].delete(f);
-          push(m, 45, o, "yellow", [f], `Вторая жёлтая карточка ${fDat} за срыв атаки!`);
-          push(m, 48, o, "red", [f], `И это удаление! ${fName} оставляет ${inflectRuClub(ctx.sides[o].name, "acc")} вдесятером.`);
+          push(m, Math.min(54, fSec + 5), o, "yellow", [f], `Вторая жёлтая карточка ${fDat} за срыв атаки!`);
+          push(m, Math.min(57, fSec + 8), o, "red", [f], `И это удаление! ${fName} оставляет ${inflectRuClub(ctx.sides[o].name, "acc")} вдесятером.`);
         } else {
           ycSet.add(fName);
-          push(m, 45, o, "yellow", [f], `Жёлтая карточка ${fDat} — арбитр посчитал нарушение достойным предупреждения.`);
+          push(m, Math.min(55, fSec + 5), o, "yellow", [f], `Жёлтая карточка ${fDat} — арбитр посчитал нарушение достойным предупреждения.`);
         }
       } else if (R() < 0.22) {
-        push(m, 43, o, "verbal_warning", [f], `Судья обходится без карточки, но строго указывает ${fDat}: в следующий раз будет предупреждение.`);
+        push(m, Math.min(53, fSec + 3), o, "verbal_warning", [f], `Судья обходится без карточки, но строго указывает ${fDat}: в следующий раз будет предупреждение.`);
       }
       const fkTaker = onPitchTaker("freekickNear") || onPitchTaker("freekickRight") || onPitchTaker("freekickLeft") || onPitchTaker("freekickFar");
       if (fkTaker && R() < 0.3) {
-        push(m, 50, s, "freekick", [fkTaker], pickFallbackAttackEventText("freekick", { p1: ctx.names[fkTaker], oppName: ctx.sides[o].name, rVal: R() }));
+        push(m, Math.min(56, fSec + 9), s, "freekick", [fkTaker], pickFallbackAttackEventText("freekick", { p1: ctx.names[fkTaker], oppName: ctx.sides[o].name, rVal: R(), usedSet: getUsed("freekick") }));
       }
     } else if (r < 0.38) {
       const isRight = R() < 0.5;
       const cTaker = onPitchTaker(isRight ? "cornerRight" : "cornerLeft") || onPitchTaker(isRight ? "cornerLeft" : "cornerRight");
+      const cSec = 26 + Math.floor(R() * 18);
       if (cTaker) {
-        push(m, 35, s, "corner", [cTaker], pickFallbackAttackEventText("corner", { p1: ctx.names[cTaker], tName: ctx.sides[s].name, oppName: ctx.sides[o].name, isRight, rVal: R() }));
+        push(m, cSec, s, "corner", [cTaker], pickFallbackAttackEventText("corner", { p1: ctx.names[cTaker], tName: ctx.sides[s].name, oppName: ctx.sides[o].name, isRight, rVal: R(), usedSet: getUsed("corner") }));
       } else {
-        push(m, 35, s, "corner", [], pickFallbackAttackEventText("corner", { tName: ctx.sides[s].name, oppName: ctx.sides[o].name, isRight, rVal: R() }));
+        push(m, cSec, s, "corner", [], pickFallbackAttackEventText("corner", { tName: ctx.sides[s].name, oppName: ctx.sides[o].name, isRight, rVal: R(), usedSet: getUsed("corner") }));
       }
     } else if (r < 0.45) {
-      const t = pick(fieldQ), l = pick(fieldP);
-      push(m, 50, o, "tackle", [t, l], pickFallbackAttackEventText("tackle", { p1: ctx.names[t], p2: ctx.names[l], rVal: R() }));
+      const t = pickWeightedField(fieldQ, "tackle"), l = pickWeightedField(fieldP, "dribble");
+      push(m, 34 + Math.floor(R() * 18), o, "tackle", [t, l], pickFallbackAttackEventText("tackle", { p1: ctx.names[t], p2: ctx.names[l], tName: ctx.sides[o].name, oppName: ctx.sides[s].name, rVal: R(), usedSet: getUsed("tackle") }));
       hold = o;
     } else if (r < 0.49) {
       if (factIdx < factPool.length) {
-        push(m, 30, "none", "fact", [], factPool[factIdx++], { speaker: coShort || leadShort });
+        push(m, 22 + Math.floor(R() * 20), "none", "fact", [], factPool[factIdx++], { speaker: coShort || leadShort });
       }
     } else if (r < varChanceThreshold && m + 4 <= b && halfVarScenes < maxHalfVarScenes && prevVarScenes + halfVarScenes < (controversyPlan?.controversialAppeals ? 3 : 2)) {
       halfVarScenes++;
@@ -18305,15 +18419,15 @@ function fakePeriod(a, b, ctx, prev) {
           push(m, 14, o, "foul", [def, att], `${defN} сбивает ${attAcc} в штрафной площади — ${refN} находился рядом и без колебаний указывает на точку!`);
           push(m + 1, 10, s, "penalty", [penTaker], `ПЕНАЛЬТИ в ворота ${oppClubGen}! ${penN} забирает мяч и готовится к удару.`);
           push(m + 1, 42, s, "shot", [penTaker], `${penN} ставит мяч на одиннадцатиметровую отметку... короткий разбег — мощный удар!`, { xg: 0.76 });
-          push(m + 1, 45, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R() }));
+          push(m + 1, 45, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R(), usedSet: getUsed("flight") }));
           if (R() < 0.76 && score[0] + score[1] < 15) {
             const nextSc = `${score[0] + (s === "home" ? 1 : 0)}:${score[1] + (s === "away" ? 1 : 0)}`;
-            push(m + 1, 48, s, "highlight", [], pickFallbackAttackEventText("keeper_goal_react", { p1: gk ? ctx.names[gk] : "", rVal: R() }));
+            push(m + 1, 48, s, "highlight", [], pickFallbackAttackEventText("keeper_goal_react", { p1: gk ? ctx.names[gk] : "", rVal: R(), usedSet: getUsed("keeper_goal_react") }));
             push(m + 1, 51, s, "goal", [penTaker], `ГОЛ! ${penN} хладнокровно реализует пенальти — ${nextSc}!`);
             if (isGoldenGoalMode) { goldenGoalScored = true; goldenGoalMin = m + 1; goldenGoalSec = 51; break; }
           } else if (gk) {
-            push(m + 1, 48, s, "highlight", [], pickFallbackAttackEventText("keeper_save_react", { p1: ctx.names[gk], rVal: R() }));
-            push(m + 1, 51, o, "save", [gk, penTaker], `${ctx.names[gk]} угадывает направление и вытаскивает пенальти! Невероятный сейв!`);
+            push(m + 1, 48, s, "highlight", [], pickFallbackAttackEventText("keeper_save_react", { p1: ctx.names[gk], rVal: R(), usedSet: getUsed("keeper_save_react") }));
+            push(m + 1, 51, o, "save", [gk, penTaker], pickFallbackAttackEventText("penalty_save", { p1: ctx.names[gk], p2: penN, rVal: R(), usedSet: getUsed("penalty_save") }));
           } else {
             push(m + 1, 51, s, "miss", [penTaker], `${penN} бьёт с точки мимо створа — упущен идеальный шанс!`);
           }
@@ -18362,16 +18476,16 @@ function fakePeriod(a, b, ctx, prev) {
           const penN = ctx.names[penTaker];
           push(m + 2, 20, s, "penalty", [penTaker], `После просмотра назначен ПЕНАЛЬТИ в ворота ${oppClubGen}! К мячу подходит ${penN} — напряжение на стадионе предельное!`);
           push(m + 2, 44, s, "shot", [penTaker], `${penN} ставит мяч на точку, короткая пауза... разбег и резкий удар!`, { xg: 0.76 });
-          push(m + 2, 47, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R() }));
+          push(m + 2, 47, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R(), usedSet: getUsed("flight") }));
           const gk = Q.find((p) => ctx.pos[p] === "ВР") || null;
           if (R() < 0.76 && score[0] + score[1] < 15) {
             const nextSc = `${score[0] + (s === "home" ? 1 : 0)}:${score[1] + (s === "away" ? 1 : 0)}`;
-            push(m + 2, 50, s, "highlight", [], pickFallbackAttackEventText("keeper_goal_react", { p1: gk ? ctx.names[gk] : "", rVal: R() }));
+            push(m + 2, 50, s, "highlight", [], pickFallbackAttackEventText("keeper_goal_react", { p1: gk ? ctx.names[gk] : "", rVal: R(), usedSet: getUsed("keeper_goal_react") }));
             push(m + 2, 53, s, "goal", [penTaker], `ГОЛ! ${penN} хладнокровно реализует пенальти — ${nextSc}!`);
             if (isGoldenGoalMode) { goldenGoalScored = true; goldenGoalMin = m + 2; goldenGoalSec = 53; break; }
           } else if (gk) {
-            push(m + 2, 50, s, "highlight", [], pickFallbackAttackEventText("keeper_save_react", { p1: ctx.names[gk], rVal: R() }));
-            push(m + 2, 53, o, "save", [gk, penTaker], `${ctx.names[gk]} читает угол и тащит пенальти! Фантастическое спасение!`);
+            push(m + 2, 50, s, "highlight", [], pickFallbackAttackEventText("keeper_save_react", { p1: ctx.names[gk], rVal: R(), usedSet: getUsed("keeper_save_react") }));
+            push(m + 2, 53, o, "save", [gk, penTaker], pickFallbackAttackEventText("penalty_save", { p1: ctx.names[gk], p2: penN, rVal: R(), usedSet: getUsed("penalty_save") }));
           } else {
             push(m + 2, 53, s, "miss", [penTaker], `${penN} бьёт с точки выше перекладины!`);
           }
@@ -18389,6 +18503,40 @@ function fakePeriod(a, b, ctx, prev) {
             push(m + 1, 5, o, "var", [att], `ГОЛ ОТМЕНЁН! Видеоассистент усмотрел касание руки в развитии атаки — счёт прежний ${score[0]}:${score[1]}.`, { disallowedGoal: true });
           }
           m += 1;
+        }
+      }
+    } else {
+      // Quiet / flow minute — diversify across pass, dribble, duel, possession, and occasional offside
+      const flowRoll = R();
+      if (flowRoll < 0.30) {
+        const p1 = pickWeightedField(fieldP, "pass");
+        const p2 = fieldP.length > 1 ? pickWeightedField(fieldP, "pass", [p1]) : p1;
+        if (p1 && p2 && p2 !== p1) {
+          push(m, baseSec + 4, s, "pass", [p1, p2], pickCommentatorPassLine(leadId, ctx.names[p1], ctx.names[p2], ctx.sides[s].name, ctx.sides[o].name, R(), recentPassIdxRef, getUsed("pass_2")));
+        }
+      } else if (flowRoll < 0.52) {
+        const dr = pickWeightedField(fieldP, "dribble");
+        const df = pickWeightedField(fieldQ, "tackle");
+        if (dr) {
+          push(m, baseSec + 6, s, "dribble", df ? [dr, df] : [dr], pickFallbackAttackEventText("dribble", { p1: ctx.names[dr], p2: df ? ctx.names[df] : null, tName: ctx.sides[s].name, oppName: ctx.sides[o].name, rVal: R(), usedSet: getUsed("dribble") }));
+        }
+      } else if (flowRoll < 0.68) {
+        const d1 = pickWeightedField(fieldP, "generic");
+        const d2 = pickWeightedField(fieldQ, "generic");
+        if (d1 && d2) {
+          push(m, baseSec + 8, s, "duel", [d1, d2], pickFallbackAttackEventText("duel", { p1: ctx.names[d1], p2: ctx.names[d2], tName: ctx.sides[s].name, oppName: ctx.sides[o].name, rVal: R(), usedSet: getUsed("duel") }));
+        }
+      } else if (flowRoll < 0.80) {
+        const po1 = pickWeightedField(fieldP, "pass");
+        const po2 = fieldP.length > 1 ? pickWeightedField(fieldP, "pass", [po1]) : null;
+        if (po1) {
+          push(m, baseSec + 5, s, "possession", po2 ? [po1, po2] : [po1], pickFallbackAttackEventText("possession", { p1: ctx.names[po1], p2: po2 ? ctx.names[po2] : null, tName: ctx.sides[s].name, oppName: ctx.sides[o].name, rVal: R(), usedSet: getUsed("possession") }));
+        }
+      } else if (!noOffsidesCond && flowRoll < 0.87) {
+        const offP = pickWeightedField(fieldP, "shot");
+        if (offP) {
+          push(m, baseSec + 10, o, "offside", [offP], pickFallbackAttackEventText("offside", { p1: ctx.names[offP], tName: ctx.sides[s].name, oppName: ctx.sides[o].name, rVal: R(), usedSet: getUsed("offside") }));
+          hold = o;
         }
       }
     }
@@ -18515,15 +18663,15 @@ function fakePeriod(a, b, ctx, prev) {
         push(m, 22, s, "ref_error", [att, def], `СУДЕЙСКАЯ ОШИБКА! ${defN} чисто выбивает мяч в подкате, но ${refN} ошибочно указывает на точку в пользу ${sClubGen} — ${quoteErr(`на повторе касания ноги вообще не было, ВАР здесь нет и решение уже не отменить!`)}`);
         push(m, 34, s, "penalty", [penTaker], `Спорный ПЕНАЛЬТИ в ворота ${oClubGen}! Под гул трибун ${penN} подходит к одиннадцатиметровой отметке.`);
         push(m, 45, s, "shot", [penTaker], `${penN} разбегается под свист гостевого сектора и пробивает по воротам!`, { xg: 0.76 });
-        push(m, 48, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R() }));
+        push(m, 48, s, "highlight", [], pickFallbackAttackEventText("flight", { rVal: R(), usedSet: getUsed("flight") }));
         if (R() < 0.76 && score[0] + score[1] < 15) {
           const nextSc = `${score[0] + (s === "home" ? 1 : 0)}:${score[1] + (s === "away" ? 1 : 0)}`;
-          push(m, 51, s, "highlight", [], pickFallbackAttackEventText("keeper_goal_react", { p1: gk ? ctx.names[gk] : "", rVal: R() }));
+          push(m, 51, s, "highlight", [], pickFallbackAttackEventText("keeper_goal_react", { p1: gk ? ctx.names[gk] : "", rVal: R(), usedSet: getUsed("keeper_goal_react") }));
           push(m, 54, s, "goal", [penTaker], `ГОЛ! ${penN} реализует спорный пенальти — ${nextSc}!`);
           if (isGoldenGoalMode) { goldenGoalScored = true; goldenGoalMin = m; goldenGoalSec = 54; break; }
         } else if (gk) {
-          push(m, 51, s, "highlight", [], pickFallbackAttackEventText("keeper_save_react", { p1: ctx.names[gk], rVal: R() }));
-          push(m, 54, o, "save", [gk, penTaker], `${ctx.names[gk]} тащит этот спорный пенальти! Стадион взрывается рёвом!`);
+          push(m, 51, s, "highlight", [], pickFallbackAttackEventText("keeper_save_react", { p1: ctx.names[gk], rVal: R(), usedSet: getUsed("keeper_save_react") }));
+          push(m, 54, o, "save", [gk, penTaker], pickFallbackAttackEventText("penalty_save", { p1: ctx.names[gk], p2: penN, rVal: R(), usedSet: getUsed("penalty_save") }));
         } else {
           push(m, 54, s, "miss", [penTaker], `${penN} бьёт мимо створа со спорного пенальти — справедливость восторжествовала!`);
         }
